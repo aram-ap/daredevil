@@ -221,3 +221,6 @@ __marimo__/
 
 # PlatformIO build output
 .pio/
+
+# Wi-Fi credentials for the bracelet firmware (template: secrets.example.h)
+source/esp32/include/secrets.h
