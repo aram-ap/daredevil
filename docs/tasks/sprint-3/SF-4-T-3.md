@@ -1,6 +1,6 @@
 ---
-id: SF-4-WR-2
-story: SF-4
+id: SF-4-T-3
+story: SF-3
 sprint: 3
 assignee: Aram Aprahamian
 estimate_hours: 4
