@@ -52,7 +52,19 @@ NUM_MOTORS = 4
 PATTERN_BOOT = 0
 PATTERN_LINK_LOST = 1
 PATTERN_LOW_BATTERY = 2
-PATTERNS = {"boot": PATTERN_BOOT, "link_lost": PATTERN_LINK_LOST, "low_battery": PATTERN_LOW_BATTERY}
+PATTERN_BATTERY_LEVEL_1 = 3  # 1-4 short pulses: the battery-check button's patterns
+PATTERN_BATTERY_LEVEL_2 = 4
+PATTERN_BATTERY_LEVEL_3 = 5
+PATTERN_BATTERY_LEVEL_4 = 6
+PATTERNS = {
+    "boot": PATTERN_BOOT,
+    "link_lost": PATTERN_LINK_LOST,
+    "low_battery": PATTERN_LOW_BATTERY,
+    "battery_level_1": PATTERN_BATTERY_LEVEL_1,
+    "battery_level_2": PATTERN_BATTERY_LEVEL_2,
+    "battery_level_3": PATTERN_BATTERY_LEVEL_3,
+    "battery_level_4": PATTERN_BATTERY_LEVEL_4,
+}
 
 
 def crc8(data: bytes) -> int:

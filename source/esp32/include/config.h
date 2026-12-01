@@ -10,8 +10,10 @@
 
 // 0.2: adds Wi-Fi with unsolicited IDENTITY announcements.
 // 0.3: adds event vibration patterns, PLAY_PATTERN and battery monitoring.
+// 0.4: low-battery alarm by percent (one 2 s pulse, repeated while low).
+// 0.5: battery-check button; BATTERY_LEVEL_1..4 patterns (ids 3-6).
 #define FW_VERSION_MAJOR 0
-#define FW_VERSION_MINOR 3
+#define FW_VERSION_MINOR 5
 
 // Motor pins from the wrist-module PCB (hardware/wrist_module, Rev A), which
 // switches each motor through a ULN2003A:
@@ -44,7 +46,19 @@ static const uint8_t MOTOR_PINS[proto::NUM_MOTORS] = {3, 4, 7, 10};
 #define BATTERY_DIVIDER 2     // battery mV = pin mV x 2
 #define BATTERY_SAMPLES 8     // readings averaged per check (the ADC is noisy)
 #define BATTERY_CHECK_MS 1000
-// PLACEHOLDERS -- measure on the real battery. Low below LOW, re-armed at or
-// above CLEAR (see battery_monitor.h).
-#define BATTERY_LOW_MV 3500
-#define BATTERY_CLEAR_MV 3700
+// Millivolts become a charge percentage through the LiPo curve in
+// battery_level.h. With USB plugged in the charger lifts the reading, so the
+// percentage reads high while charging.
+// The low-battery alarm plays below LOW_PCT, repeats every ALARM_REPEAT_MS while
+// still low, and re-arms once the charge is back at or above CLEAR_PCT
+// (see battery_monitor.h).
+#define BATTERY_LOW_PCT 10
+#define BATTERY_CLEAR_PCT 15
+#define BATTERY_ALARM_REPEAT_MS (5UL * 60UL * 1000UL)  // 5 minutes
+
+// Battery-check button: SW1 "TOGG BTN" on D4 (GPIO 6), to GND with the PCB's
+// R5 10k pull-up, so LOW = pressed. A press (falling-edge interrupt) pulses the
+// motors 1-4 times for the charge level. Presses within BUTTON_LOCKOUT_MS of
+// the last accepted one are contact bounce and ignored (see button.h).
+#define BUTTON_PIN 6
+#define BUTTON_LOCKOUT_MS 250

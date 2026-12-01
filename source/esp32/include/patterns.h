@@ -40,22 +40,56 @@ static const PatternStep LINK_LOST_STEPS[] = {
 };
 static const Pattern LINK_LOST_PATTERN = make(LINK_LOST_STEPS, 1);
 
-// Low battery: three long strong pulses on all motors.
+// Low battery (below BATTERY_LOW_PCT): one 2 s strong pulse on all motors.
+// main.cpp repeats it every BATTERY_ALARM_REPEAT_MS while the battery stays low.
 static const PatternStep LOW_BATTERY_STEPS[] = {
-    {{179, 179, 179, 179}, 300},  // ~70%
-    {{0, 0, 0, 0}, 200},
+    {{179, 179, 179, 179}, 2000},  // ~70%
 };
-static const Pattern LOW_BATTERY_PATTERN = make(LOW_BATTERY_STEPS, 3);
+static const Pattern LOW_BATTERY_PATTERN = make(LOW_BATTERY_STEPS, 1);
 
-enum Id : uint8_t { BOOT, LINK_LOST, LOW_BATTERY, COUNT };
+// Battery level (battery-check button on D4): 1-4 short pulses, one per
+// started 25% of charge (see battery::pulsesForPercent). All four share one
+// pulse; only the number of repeats differs.
+static const PatternStep BATTERY_PULSE_STEPS[] = {
+    {{179, 179, 179, 179}, 200},  // ~70%
+    {{0, 0, 0, 0}, 300},
+};
+static const Pattern BATTERY_LEVEL_1_PATTERN = make(BATTERY_PULSE_STEPS, 1);
+static const Pattern BATTERY_LEVEL_2_PATTERN = make(BATTERY_PULSE_STEPS, 2);
+static const Pattern BATTERY_LEVEL_3_PATTERN = make(BATTERY_PULSE_STEPS, 3);
+static const Pattern BATTERY_LEVEL_4_PATTERN = make(BATTERY_PULSE_STEPS, 4);
+
+// New ids go at the end so the Jetson's existing ids don't change
+// (source/jetson/daredevil_link/protocol.py must match).
+enum Id : uint8_t {
+  BOOT,
+  LINK_LOST,
+  LOW_BATTERY,
+  BATTERY_LEVEL_1,
+  BATTERY_LEVEL_2,
+  BATTERY_LEVEL_3,
+  BATTERY_LEVEL_4,
+  COUNT
+};
 
 // Indexed by Id.
 static const Pattern *const ALL[COUNT] = {
     &BOOT_PATTERN,
     &LINK_LOST_PATTERN,
     &LOW_BATTERY_PATTERN,
+    &BATTERY_LEVEL_1_PATTERN,
+    &BATTERY_LEVEL_2_PATTERN,
+    &BATTERY_LEVEL_3_PATTERN,
+    &BATTERY_LEVEL_4_PATTERN,
 };
 
 inline const Pattern &get(Id id) { return *ALL[id]; }
+
+// The battery-level pattern with this many pulses (clamped to 1..4).
+inline Id batteryLevel(uint8_t pulses) {
+  if (pulses < 1) pulses = 1;
+  if (pulses > 4) pulses = 4;
+  return static_cast<Id>(BATTERY_LEVEL_1 + (pulses - 1));
+}
 
 }  // namespace patterns

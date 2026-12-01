@@ -10,7 +10,9 @@
 #include <WiFiUdp.h>
 
 #include "announcer.h"
+#include "battery_level.h"
 #include "battery_monitor.h"
+#include "button.h"
 #include "config.h"
 #include "controller.h"
 #include "output.h"
@@ -27,8 +29,11 @@
 static Controller controller(BRACELET_SIDE, FW_VERSION_MAJOR, FW_VERSION_MINOR);
 static Announcer announcer(ANNOUNCE_PERIOD_MS, Controller::DEFAULT_LINK_TIMEOUT_MS);
 static PatternPlayer player;
-static BatteryMonitor battery(BATTERY_LOW_MV, BATTERY_CLEAR_MV);
+static BatteryMonitor batteryMonitor(BATTERY_LOW_PCT, BATTERY_CLEAR_PCT, BATTERY_ALARM_REPEAT_MS);
 static uint32_t lastBatteryCheckMs = 0;
+static PressFilter buttonFilter(BUTTON_LOCKOUT_MS);
+// Set by the button interrupt, cleared by serviceButton() in the loop.
+static volatile bool buttonPressed = false;
 
 // One parser per link: bytes from USB and Wi-Fi must never mix mid-frame.
 static proto::Parser usbParser;
@@ -75,13 +80,40 @@ static void playPattern(patterns::Id id, uint32_t now) { player.play(patterns::g
 
 // --- battery --------------------------------------------------------------
 
+// Battery voltage in mV: the divider halves it, and the ADC is noisy, so
+// several readings are averaged.
+static uint32_t readBatteryMv() {
+  uint32_t sumMv = 0;
+  for (uint8_t i = 0; i < BATTERY_SAMPLES; i++) sumMv += analogReadMilliVolts(BATTERY_PIN);
+  return sumMv / BATTERY_SAMPLES * BATTERY_DIVIDER;
+}
+
 static void serviceBattery(uint32_t now) {
   if (now - lastBatteryCheckMs < BATTERY_CHECK_MS) return;
   lastBatteryCheckMs = now;
-  uint32_t sumMv = 0;
-  for (uint8_t i = 0; i < BATTERY_SAMPLES; i++) sumMv += analogReadMilliVolts(BATTERY_PIN);
-  const uint32_t batteryMv = sumMv / BATTERY_SAMPLES * BATTERY_DIVIDER;
-  if (battery.update(static_cast<uint16_t>(batteryMv))) playPattern(patterns::LOW_BATTERY, now);
+  const uint8_t pct = battery::percentFromMv(readBatteryMv());
+  if (batteryMonitor.update(pct, now)) playPattern(patterns::LOW_BATTERY, now);
+}
+
+// --- battery-check button --------------------------------------------------
+
+// Interrupt handler: keep it tiny; the loop does the real work.
+static void IRAM_ATTR onButtonIsr() { buttonPressed = true; }
+
+static void buttonBegin() {
+  // The PCB has a 10k pull-up; the internal one is a harmless backup.
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonIsr, FALLING);
+}
+
+// On a real press, pulse the motors once per started 25% of charge.
+static void serviceButton(uint32_t now) {
+  if (!buttonPressed) return;
+  buttonPressed = false;
+  if (digitalRead(BUTTON_PIN) != LOW) return;  // already high again: a glitch, not a press
+  if (!buttonFilter.accept(now)) return;       // bounce from a press just handled
+  const uint8_t pct = battery::percentFromMv(readBatteryMv());
+  playPattern(patterns::batteryLevel(battery::pulsesForPercent(pct)), now);
 }
 
 // --- links ----------------------------------------------------------------
@@ -147,6 +179,8 @@ void setup() {
   // would also stall the Wi-Fi link and the watchdog.
   Serial.setTxTimeoutMs(0);
 
+  buttonBegin();
+
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // power saving can delay incoming commands by ~100 ms or more
   WiFi.setAutoReconnect(true);
@@ -168,6 +202,7 @@ void loop() {
   }
   if (controller.tick(now)) playPattern(patterns::LINK_LOST, now);  // watchdog fired
   serviceBattery(now);
+  serviceButton(now);
 
   player.update(now);
   applyDuties();
