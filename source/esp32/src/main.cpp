@@ -12,6 +12,7 @@
 #include "announcer.h"
 #include "battery_level.h"
 #include "battery_monitor.h"
+#include "button.h"
 #include "config.h"
 #include "controller.h"
 #include "output.h"
@@ -30,6 +31,9 @@ static Announcer announcer(ANNOUNCE_PERIOD_MS, Controller::DEFAULT_LINK_TIMEOUT_
 static PatternPlayer player;
 static BatteryMonitor batteryMonitor(BATTERY_LOW_PCT, BATTERY_CLEAR_PCT, BATTERY_ALARM_REPEAT_MS);
 static uint32_t lastBatteryCheckMs = 0;
+static PressFilter buttonFilter(BUTTON_LOCKOUT_MS);
+// Set by the button interrupt, cleared by serviceButton() in the loop.
+static volatile bool buttonPressed = false;
 
 // One parser per link: bytes from USB and Wi-Fi must never mix mid-frame.
 static proto::Parser usbParser;
@@ -89,6 +93,27 @@ static void serviceBattery(uint32_t now) {
   lastBatteryCheckMs = now;
   const uint8_t pct = battery::percentFromMv(readBatteryMv());
   if (batteryMonitor.update(pct, now)) playPattern(patterns::LOW_BATTERY, now);
+}
+
+// --- battery-check button --------------------------------------------------
+
+// Interrupt handler: keep it tiny; the loop does the real work.
+static void IRAM_ATTR onButtonIsr() { buttonPressed = true; }
+
+static void buttonBegin() {
+  // The PCB has a 10k pull-up; the internal one is a harmless backup.
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonIsr, FALLING);
+}
+
+// On a real press, pulse the motors once per started 25% of charge.
+static void serviceButton(uint32_t now) {
+  if (!buttonPressed) return;
+  buttonPressed = false;
+  if (digitalRead(BUTTON_PIN) != LOW) return;  // already high again: a glitch, not a press
+  if (!buttonFilter.accept(now)) return;       // bounce from a press just handled
+  const uint8_t pct = battery::percentFromMv(readBatteryMv());
+  playPattern(patterns::batteryLevel(battery::pulsesForPercent(pct)), now);
 }
 
 // --- links ----------------------------------------------------------------
@@ -154,6 +179,8 @@ void setup() {
   // would also stall the Wi-Fi link and the watchdog.
   Serial.setTxTimeoutMs(0);
 
+  buttonBegin();
+
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // power saving can delay incoming commands by ~100 ms or more
   WiFi.setAutoReconnect(true);
@@ -175,6 +202,7 @@ void loop() {
   }
   if (controller.tick(now)) playPattern(patterns::LINK_LOST, now);  // watchdog fired
   serviceBattery(now);
+  serviceButton(now);
 
   player.update(now);
   applyDuties();

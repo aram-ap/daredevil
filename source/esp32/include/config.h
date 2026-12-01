@@ -11,8 +11,9 @@
 // 0.2: adds Wi-Fi with unsolicited IDENTITY announcements.
 // 0.3: adds event vibration patterns, PLAY_PATTERN and battery monitoring.
 // 0.4: low-battery alarm by percent (one 2 s pulse, repeated while low).
+// 0.5: battery-check button; BATTERY_LEVEL_1..4 patterns (ids 3-6).
 #define FW_VERSION_MAJOR 0
-#define FW_VERSION_MINOR 4
+#define FW_VERSION_MINOR 5
 
 // Motor pins from the wrist-module PCB (hardware/wrist_module, Rev A), which
 // switches each motor through a ULN2003A:
@@ -54,3 +55,10 @@ static const uint8_t MOTOR_PINS[proto::NUM_MOTORS] = {3, 4, 7, 10};
 #define BATTERY_LOW_PCT 10
 #define BATTERY_CLEAR_PCT 15
 #define BATTERY_ALARM_REPEAT_MS (5UL * 60UL * 1000UL)  // 5 minutes
+
+// Battery-check button: SW1 "TOGG BTN" on D4 (GPIO 6), to GND with the PCB's
+// R5 10k pull-up, so LOW = pressed. A press (falling-edge interrupt) pulses the
+// motors 1-4 times for the charge level. Presses within BUTTON_LOCKOUT_MS of
+// the last accepted one are contact bounce and ignored (see button.h).
+#define BUTTON_PIN 6
+#define BUTTON_LOCKOUT_MS 250

@@ -127,6 +127,40 @@ void test_built_in_patterns_are_playable() {
   }
 }
 
+void test_battery_level_patterns_pulse_1_to_4_times() {
+  for (uint8_t pulses = 1; pulses <= 4; pulses++) {
+    const Pattern &pat = patterns::get(patterns::batteryLevel(pulses));
+    TEST_ASSERT_EQUAL_UINT8(pulses, pat.repeats);
+    // Count the "on" steps across all rounds: one per pulse.
+    uint8_t onSteps = 0;
+    for (uint8_t s = 0; s < pat.numSteps; s++) {
+      if (pat.steps[s].duty[0] > 0) onSteps++;
+    }
+    TEST_ASSERT_EQUAL_UINT8(pulses, onSteps * pat.repeats);
+  }
+}
+
+void test_battery_level_ids_follow_the_existing_ones() {
+  // The Jetson's ids 0-2 must not move (protocol.py).
+  TEST_ASSERT_EQUAL(3, patterns::BATTERY_LEVEL_1);
+  TEST_ASSERT_EQUAL(6, patterns::BATTERY_LEVEL_4);
+  TEST_ASSERT_EQUAL(7, patterns::COUNT);
+}
+
+void test_battery_level_clamps_out_of_range_counts() {
+  TEST_ASSERT_EQUAL(patterns::BATTERY_LEVEL_1, patterns::batteryLevel(0));
+  TEST_ASSERT_EQUAL(patterns::BATTERY_LEVEL_4, patterns::batteryLevel(9));
+}
+
+void test_four_battery_pulses_play_for_two_seconds() {
+  PatternPlayer p;
+  p.play(patterns::get(patterns::BATTERY_LEVEL_4), 0);
+  p.update(1999);  // 4 x (200 on + 300 off) = 2000 ms
+  TEST_ASSERT_TRUE(p.active());
+  p.update(2000);
+  TEST_ASSERT_FALSE(p.active());
+}
+
 // --- override: pattern vs. the Jetson's strengths -----------------------------
 
 static Frame setMotors(uint8_t m0, uint8_t m1, uint8_t m2, uint8_t m3) {
@@ -186,6 +220,10 @@ int main() {
   RUN_TEST(test_a_new_pattern_replaces_the_one_playing);
   RUN_TEST(test_works_across_millis_wraparound);
   RUN_TEST(test_built_in_patterns_are_playable);
+  RUN_TEST(test_battery_level_patterns_pulse_1_to_4_times);
+  RUN_TEST(test_battery_level_ids_follow_the_existing_ones);
+  RUN_TEST(test_battery_level_clamps_out_of_range_counts);
+  RUN_TEST(test_four_battery_pulses_play_for_two_seconds);
   RUN_TEST(test_a_playing_pattern_overrides_the_jetson);
   RUN_TEST(test_the_jetson_takes_over_again_when_the_pattern_ends);
   RUN_TEST(test_motors_stay_off_after_the_pattern_if_the_link_died_meanwhile);
