@@ -63,6 +63,7 @@ class PatternTest(unittest.TestCase):
             (p.PATTERN_BATTERY_LEVEL_1, p.PATTERN_BATTERY_LEVEL_2, p.PATTERN_BATTERY_LEVEL_3, p.PATTERN_BATTERY_LEVEL_4),
             (3, 4, 5, 6),
         )
+        self.assertEqual(p.PATTERN_SLEEP, 7)
         self.assertEqual(
             p.PATTERNS,
             {
@@ -73,6 +74,7 @@ class PatternTest(unittest.TestCase):
                 "battery_level_2": p.PATTERN_BATTERY_LEVEL_2,
                 "battery_level_3": p.PATTERN_BATTERY_LEVEL_3,
                 "battery_level_4": p.PATTERN_BATTERY_LEVEL_4,
+                "sleep": p.PATTERN_SLEEP,
             },
         )
 
@@ -84,7 +86,7 @@ class PatternTest(unittest.TestCase):
     def test_play_pattern_rejects_unknown_ids_and_sends_nothing(self):
         t = FakeTransport()
         b = Bracelet(t)
-        for bad in (7, -1, 256):  # 7 = one past the last id
+        for bad in (8, -1, 256):  # 8 = one past the last id
             with self.assertRaises(ValueError):
                 b.play_pattern(bad)
         self.assertEqual(t.written, [])

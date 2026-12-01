@@ -56,6 +56,7 @@ PATTERN_BATTERY_LEVEL_1 = 3  # 1-4 short pulses: the battery-check button's patt
 PATTERN_BATTERY_LEVEL_2 = 4
 PATTERN_BATTERY_LEVEL_3 = 5
 PATTERN_BATTERY_LEVEL_4 = 6
+PATTERN_SLEEP = 7  # one short pulse: the power switch moved to low power
 PATTERNS = {
     "boot": PATTERN_BOOT,
     "link_lost": PATTERN_LINK_LOST,
@@ -64,6 +65,7 @@ PATTERNS = {
     "battery_level_2": PATTERN_BATTERY_LEVEL_2,
     "battery_level_3": PATTERN_BATTERY_LEVEL_3,
     "battery_level_4": PATTERN_BATTERY_LEVEL_4,
+    "sleep": PATTERN_SLEEP,
 }
 
 

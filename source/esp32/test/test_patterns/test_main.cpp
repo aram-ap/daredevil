@@ -144,7 +144,17 @@ void test_battery_level_ids_follow_the_existing_ones() {
   // The Jetson's ids 0-2 must not move (protocol.py).
   TEST_ASSERT_EQUAL(3, patterns::BATTERY_LEVEL_1);
   TEST_ASSERT_EQUAL(6, patterns::BATTERY_LEVEL_4);
-  TEST_ASSERT_EQUAL(7, patterns::COUNT);
+  TEST_ASSERT_EQUAL(7, patterns::SLEEP);
+  TEST_ASSERT_EQUAL(8, patterns::COUNT);
+}
+
+void test_sleep_pattern_is_one_short_pulse() {
+  PatternPlayer p;
+  p.play(patterns::get(patterns::SLEEP), 0);
+  p.update(0);
+  TEST_ASSERT_TRUE(p.duty(0) > 0);
+  p.update(150);
+  TEST_ASSERT_FALSE(p.active());
 }
 
 void test_battery_level_clamps_out_of_range_counts() {
@@ -199,6 +209,17 @@ void test_the_jetson_takes_over_again_when_the_pattern_ends() {
   TEST_ASSERT_EQUAL(0, outputDuty(p, c, 3));
 }
 
+void test_low_power_ignores_the_jetson_but_still_plays_patterns() {
+  Controller c(1, 0, 3);
+  uint8_t reply[MAX_FRAME];
+  c.handleFrame(setMotors(0, 180, 180, 0), 0, reply);
+  PatternPlayer p;
+  for (uint8_t i = 0; i < 4; i++) TEST_ASSERT_EQUAL(0, outputDuty(p, c, i, true));
+  p.play(SOLID, 0);
+  p.update(100);
+  for (uint8_t i = 0; i < 4; i++) TEST_ASSERT_EQUAL(50, outputDuty(p, c, i, true));
+}
+
 void test_motors_stay_off_after_the_pattern_if_the_link_died_meanwhile() {
   Controller c(1, 0, 3);
   uint8_t reply[MAX_FRAME];
@@ -224,8 +245,10 @@ int main() {
   RUN_TEST(test_battery_level_ids_follow_the_existing_ones);
   RUN_TEST(test_battery_level_clamps_out_of_range_counts);
   RUN_TEST(test_four_battery_pulses_play_for_two_seconds);
+  RUN_TEST(test_sleep_pattern_is_one_short_pulse);
   RUN_TEST(test_a_playing_pattern_overrides_the_jetson);
   RUN_TEST(test_the_jetson_takes_over_again_when_the_pattern_ends);
+  RUN_TEST(test_low_power_ignores_the_jetson_but_still_plays_patterns);
   RUN_TEST(test_motors_stay_off_after_the_pattern_if_the_link_died_meanwhile);
   return UNITY_END();
 }

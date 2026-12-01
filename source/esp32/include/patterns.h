@@ -59,6 +59,13 @@ static const Pattern BATTERY_LEVEL_2_PATTERN = make(BATTERY_PULSE_STEPS, 2);
 static const Pattern BATTERY_LEVEL_3_PATTERN = make(BATTERY_PULSE_STEPS, 3);
 static const Pattern BATTERY_LEVEL_4_PATTERN = make(BATTERY_PULSE_STEPS, 4);
 
+// Sleep: one short pulse when the power switch moves to low power ("got it").
+// Waking needs no pattern: it restarts the board, which plays BOOT.
+static const PatternStep SLEEP_STEPS[] = {
+    {{179, 179, 179, 179}, 150},  // ~70%
+};
+static const Pattern SLEEP_PATTERN = make(SLEEP_STEPS, 1);
+
 // New ids go at the end so the Jetson's existing ids don't change
 // (source/jetson/daredevil_link/protocol.py must match).
 enum Id : uint8_t {
@@ -69,6 +76,7 @@ enum Id : uint8_t {
   BATTERY_LEVEL_2,
   BATTERY_LEVEL_3,
   BATTERY_LEVEL_4,
+  SLEEP,
   COUNT
 };
 
@@ -81,6 +89,7 @@ static const Pattern *const ALL[COUNT] = {
     &BATTERY_LEVEL_2_PATTERN,
     &BATTERY_LEVEL_3_PATTERN,
     &BATTERY_LEVEL_4_PATTERN,
+    &SLEEP_PATTERN,
 };
 
 inline const Pattern &get(Id id) { return *ALL[id]; }

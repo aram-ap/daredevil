@@ -12,8 +12,9 @@
 // 0.3: adds event vibration patterns, PLAY_PATTERN and battery monitoring.
 // 0.4: low-battery alarm by percent (one 2 s pulse, repeated while low).
 // 0.5: battery-check button; BATTERY_LEVEL_1..4 patterns (ids 3-6).
+// 0.6: power switch low-power mode (standby / deep sleep); SLEEP pattern (id 7).
 #define FW_VERSION_MAJOR 0
-#define FW_VERSION_MINOR 5
+#define FW_VERSION_MINOR 6
 
 // Motor pins from the wrist-module PCB (hardware/wrist_module, Rev A), which
 // switches each motor through a ULN2003A:
@@ -62,3 +63,18 @@ static const uint8_t MOTOR_PINS[proto::NUM_MOTORS] = {3, 4, 7, 10};
 // the last accepted one are contact bounce and ignored (see button.h).
 #define BUTTON_PIN 6
 #define BUTTON_LOCKOUT_MS 250
+
+// Power switch: SW2 "PWR SW" on D3 (GPIO 5), to GND with the PCB's R8 10k
+// pull-up. It does NOT cut the battery; it is only an input. Closed (LOW) =
+// low-power mode: motors ignore the Jetson and Wi-Fi turns off; after
+// POWER_SLEEP_GRACE_MS with no computer on USB the board deep-sleeps, and
+// opening the switch wakes it (a restart). See power_mode.h.
+#define POWER_SWITCH_PIN 5
+#define POWER_SWITCH_DEBOUNCE_MS 50
+#define POWER_SLEEP_GRACE_MS 3000
+
+// PWR LED: D6 (GPIO 21) through R1 180R to GND, HIGH = lit. On in normal mode,
+// off in low power and held off during deep sleep. GPIO 21 is also UART0 TX,
+// which idles HIGH, so the LED stays lit unless the firmware drives the pin
+// (and the ROM boot log flickers it at reset).
+#define LED_PIN 21
