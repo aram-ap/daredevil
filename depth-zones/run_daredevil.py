@@ -114,8 +114,8 @@ def run_system(cam_height_m: float = 1.35, mock: bool = False):
 
     rs_pipe = rs.pipeline()
     cfg = rs.config()
-    cfg.enable_stream(rs.stream.depth, 640, 480, rs.format.z16, 30)
-    cfg.enable_stream(rs.stream.accel, rs.format.motion_xyz32f, 200)
+    cfg.enable_stream(rs.stream.depth, 640, 480, rs.format.z16, 15)
+    cfg.enable_stream(rs.stream.accel)
 
     profile = rs_pipe.start(cfg)
     depth_scale = profile.get_device().first_depth_sensor().get_depth_scale()
