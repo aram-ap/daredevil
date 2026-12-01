@@ -10,6 +10,7 @@
 #include <WiFiUdp.h>
 
 #include "announcer.h"
+#include "battery_level.h"
 #include "battery_monitor.h"
 #include "config.h"
 #include "controller.h"
@@ -27,7 +28,7 @@
 static Controller controller(BRACELET_SIDE, FW_VERSION_MAJOR, FW_VERSION_MINOR);
 static Announcer announcer(ANNOUNCE_PERIOD_MS, Controller::DEFAULT_LINK_TIMEOUT_MS);
 static PatternPlayer player;
-static BatteryMonitor battery(BATTERY_LOW_MV, BATTERY_CLEAR_MV);
+static BatteryMonitor batteryMonitor(BATTERY_LOW_PCT, BATTERY_CLEAR_PCT, BATTERY_ALARM_REPEAT_MS);
 static uint32_t lastBatteryCheckMs = 0;
 
 // One parser per link: bytes from USB and Wi-Fi must never mix mid-frame.
@@ -75,13 +76,19 @@ static void playPattern(patterns::Id id, uint32_t now) { player.play(patterns::g
 
 // --- battery --------------------------------------------------------------
 
+// Battery voltage in mV: the divider halves it, and the ADC is noisy, so
+// several readings are averaged.
+static uint32_t readBatteryMv() {
+  uint32_t sumMv = 0;
+  for (uint8_t i = 0; i < BATTERY_SAMPLES; i++) sumMv += analogReadMilliVolts(BATTERY_PIN);
+  return sumMv / BATTERY_SAMPLES * BATTERY_DIVIDER;
+}
+
 static void serviceBattery(uint32_t now) {
   if (now - lastBatteryCheckMs < BATTERY_CHECK_MS) return;
   lastBatteryCheckMs = now;
-  uint32_t sumMv = 0;
-  for (uint8_t i = 0; i < BATTERY_SAMPLES; i++) sumMv += analogReadMilliVolts(BATTERY_PIN);
-  const uint32_t batteryMv = sumMv / BATTERY_SAMPLES * BATTERY_DIVIDER;
-  if (battery.update(static_cast<uint16_t>(batteryMv))) playPattern(patterns::LOW_BATTERY, now);
+  const uint8_t pct = battery::percentFromMv(readBatteryMv());
+  if (batteryMonitor.update(pct, now)) playPattern(patterns::LOW_BATTERY, now);
 }
 
 // --- links ----------------------------------------------------------------

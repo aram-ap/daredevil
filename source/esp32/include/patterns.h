@@ -40,12 +40,12 @@ static const PatternStep LINK_LOST_STEPS[] = {
 };
 static const Pattern LINK_LOST_PATTERN = make(LINK_LOST_STEPS, 1);
 
-// Low battery: three long strong pulses on all motors.
+// Low battery (below BATTERY_LOW_PCT): one 2 s strong pulse on all motors.
+// main.cpp repeats it every BATTERY_ALARM_REPEAT_MS while the battery stays low.
 static const PatternStep LOW_BATTERY_STEPS[] = {
-    {{179, 179, 179, 179}, 300},  // ~70%
-    {{0, 0, 0, 0}, 200},
+    {{179, 179, 179, 179}, 2000},  // ~70%
 };
-static const Pattern LOW_BATTERY_PATTERN = make(LOW_BATTERY_STEPS, 3);
+static const Pattern LOW_BATTERY_PATTERN = make(LOW_BATTERY_STEPS, 1);
 
 enum Id : uint8_t { BOOT, LINK_LOST, LOW_BATTERY, COUNT };
 
