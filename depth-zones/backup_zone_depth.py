@@ -4,7 +4,6 @@ computes reliable obstacle distances per zone using percentile + minimum surface
 gating, and feeds confirmed distances into the haptic mapping pipeline.
 """
 
-import time
 import argparse
 import numpy as np
 
@@ -16,19 +15,6 @@ try:
     HAS_REALSENSE = True
 except ImportError:
     HAS_REALSENSE = False
-
-try:
-    import imu_pitch
-    HAS_IMU_MODULE = True
-except ImportError:
-    HAS_IMU_MODULE = False
-
-try:
-    import haptic_map
-    HAS_HAPTIC_MODULE = True
-except ImportError:
-    HAS_HAPTIC_MODULE = False
-
 
 # Default spatial zone names (left-to-right across the frame)
 ZONE_NAMES = ("left", "center", "right")
