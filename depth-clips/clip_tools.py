@@ -23,7 +23,6 @@ Command line:
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
 
