@@ -1,3 +1,20 @@
+# DareDevil
+
+A wearable obstacle-detection aid for people who are blind or visually impaired. A depth camera on a chest harness finds obstacles within 2 m, and two wrist bracelets vibrate to show which side each one is on and how close it is.
+
+**Release 1.0.** Start here:
+
+| Document | For |
+| --- | --- |
+| [Installation guide](docs/release/INSTALL.md) | Setting up the Jetson, the hotspot, the start-up service and the bracelets from a fresh clone |
+| [User guide](docs/release/USER_GUIDE.md) | Wearing it, what each vibration means, charging, troubleshooting |
+| [Design document](docs/release/DESIGN.md) | How it works: depth pipeline, Jetson-to-bracelet protocol, firmware, hardware, tests |
+| [Dependencies](docs/release/DEPENDENCIES.md) | Hardware, packages and tools, by component |
+| [Style guide and Definition of Done](docs/release/STYLE_GUIDE_AND_DOD.md) | Team coding conventions and when work counts as done |
+| [Task specs](docs/tasks/) | One file per task, with acceptance criteria mapped to tests |
+
+The Test Plan and Report and the Release Summary are tabs in the team's shared User Story document.
+
 ### Project Overview
 
 A concise summary of the problem, goals, scope, and tools behind this project.
@@ -19,7 +36,71 @@ This will be a self-contained device. Self-powered and can be ran completely iso
 
 #### Tech Stack
 
-TBD
+| Layer | Technology |
+| --- | --- |
+| Sensing | Intel RealSense D435i (depth + IMU), pyrealsense2 |
+| Main computer | NVIDIA Jetson Orin Nano, Ubuntu (JetPack), Python 3, NumPy |
+| Wireless link | Wi-Fi hotspot on a USB adapter (NetworkManager), UDP, a small framed binary protocol with CRC-8 |
+| Bracelets | Seeed XIAO ESP32-C3, C++ with the Arduino framework, PlatformIO |
+| Start-up | systemd service and bash scripts |
+| Hardware design | KiCad 10 (PCB), Autodesk Fusion (enclosure) |
+| Tests | pytest and unittest (Python), Unity via `pio test -e native` (firmware) |
+
+#### How it works
+
+```
+D435i depth + IMU --> Jetson: remove floor and own hands --> left / center / right distance
+   --> confirm over 3 frames --> distance to strength (0% past 2 m, 100% at 0.35 m)
+   --> Wi-Fi (UDP 5005) --> left bracelet:  outer motors = left,  inner motors = ahead
+                        --> right bracelet: outer motors = right, inner motors = ahead
+```
+
+If a bracelet hears nothing from the Jetson for 0.5 s, it turns its motors off and plays a "link lost" sweep, so silence is never mistaken for a clear path. Details are in the [design document](docs/release/DESIGN.md).
+
+#### Repository map
+
+| Folder | What is in it |
+| --- | --- |
+| [`depth-zones/`](depth-zones/) | The live system: depth filter, zone distances, strength curve, `run_daredevil_haptics.py` (main program) |
+| [`source/jetson/`](source/jetson/) | Jetson side of the bracelet link (`daredevil_link`) and bracelet tools (`examples/`) |
+| [`source/esp32/`](source/esp32/) | Bracelet firmware (PlatformIO) and `flash_bracelet.sh` |
+| [`tools/`](tools/) | Hotspot, launcher and systemd service scripts |
+| [`hardware/`](hardware/) | Wrist module PCB and enclosure |
+| [`depth-clips/`](depth-clips/) | Record real depth clips and replay them through the live pipeline |
+| [`depth-heatmap-live/`](depth-heatmap-live/) | Live depth heatmap from the Jetson in a browser |
+| [`realsense-data-collection/`](realsense-data-collection/) | Camera distance-accuracy check |
+| [`object-detection/`](object-detection/) | Experimental YOLO detection; not part of the live system |
+| [`docs/`](docs/) | Release documents and task specs |
+
+#### Quick start
+
+On the Jetson, after following the [installation guide](docs/release/INSTALL.md):
+
+```bash
+sudo tools/install_haptics_service.sh install   # start at every power-up
+tools/install_haptics_service.sh logs           # watch it run
+tools/start_haptics.sh --mock                   # test the bracelets without the camera (stop the service first)
+```
+
+Flash a bracelet (one at a time, from `source/esp32`, after creating `include/secrets.h`):
+
+```bash
+./flash_bracelet.sh left
+```
+
+Run the tests (no hardware needed):
+
+```bash
+python -m pytest depth-zones depth-clips/tests realsense-data-collection/tests
+```
+
+```bash
+cd source/jetson && python3 -m unittest discover -s tests
+```
+
+```bash
+cd source/esp32 && pio test -e native
+```
 
 #### Hardware
 
