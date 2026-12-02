@@ -3,7 +3,7 @@ id: SF-4-T-3
 story: SF-3
 sprint: 3
 assignee: Aram Aprahamian
-estimate_hours: 4
+estimate_hours: 5
 ---
 
 # Warn by battery percent and report charge level on a button press
