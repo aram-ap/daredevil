@@ -5,9 +5,7 @@ Dependencies: pyrealsense2, opencv-python, numpy, sqlite3
 """
 
 
-import os
 import time
-import sqlite3
 import numpy as np
 import cv2
 from database_logger import init_db, log_obstacle_event
