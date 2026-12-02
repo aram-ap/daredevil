@@ -316,7 +316,7 @@ def extract_filtered_zone_distances(
 
     # Guard 2: Reject physically impossible depth windows or invalid coverage ratios
     if min_depth <= 0.0 or min_depth >= max_depth or not (0.0 < min_coverage_ratio <= 1.0):
-        raise ValueError("invalid depth vounds or coverage ratio")
+        raise ValueError("invalid depth bounds or coverage ratio")
 
     # Partition the frame widith horizontally into three vertical columns : 
     # - left:       columns [0, W//3]

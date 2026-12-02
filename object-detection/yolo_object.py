@@ -12,7 +12,6 @@ nearest detected object in each zone.
 from database_logger import init_db, log_yolo_event
 from flask import Flask, Response
 import threading
-import time
 import numpy as np
 import cv2
 
