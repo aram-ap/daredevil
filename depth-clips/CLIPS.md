@@ -8,8 +8,7 @@ published as assets on a GitHub Release instead.
 `gh release download clips-2026-11-15 --repo aram-ap/daredevil --dir depth-clips/clips`.
 `depth-clips/clips/` is already git-ignored.
 
-**Use:** see `README.md` for `clip_tools.py info | video | export`, and
-`depth-zones/compare_pipelines.py` to run both zone pipelines on a clip.
+**Use:** see `README.md` for `clip_tools.py info | video | export`.
 
 Each `.npz` holds `depth` (N,480,640) uint16, `t_ms`, `accel` (N,3, NaN when no IMU),
 `depth_scale`, `fx`, `fy`, `ppx`, `ppy`. Colour and gyro are not stored.
