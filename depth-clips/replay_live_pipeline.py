@@ -21,7 +21,8 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-# The live code lives in depth-zones/; put that folder on the import path.
+# The live code lives in depth-zones/, a sibling folder. Adding it to the import path lets this
+# script import the real pipeline instead of keeping its own copy that could drift out of date.
 ZONES_DIR = Path(__file__).resolve().parent.parent / "depth-zones"
 sys.path.insert(0, str(ZONES_DIR))
 
@@ -32,29 +33,36 @@ from run_daredevil import dist_to_pwm              # noqa: E402  (distance -> st
 ZONES = ("left", "center", "right")
 
 
+# Camera tilt, in degrees, from one accelerometer sample. The pipeline needs it to tell the floor
+# from a wall: tilt the camera down and the floor moves up in the image. This is the same formula
+# as the live loop in run_daredevil_haptics.py. A clip recorded without the IMU stores NaN
+# for the sample, and we treat that as "camera level" (0 degrees).
 def pitch_from_accel(accel) -> float:
-    """Camera tilt in degrees from one accelerometer sample (ax, ay, az).
-    Same formula as the live loop; a frame with no IMU sample (NaN) counts as level (0)."""
     ax, ay, az = (float(v) for v in accel)
     if not np.isfinite([ax, ay, az]).all():
         return 0.0
     return float(np.degrees(np.arctan2(-az, np.hypot(ax, ay))))
 
 
+# Run every frame of a clip through the live pipeline and return one result per frame:
+#   zones: confirmed distance in meters for left / center / right (inf = nothing there)
+#   pwm:   the vibration strength (0-100) the bracelets would get for that distance
+# "Confirmed" means the obstacle was seen in 3 frames in a row, so the first two frames of a
+# new obstacle always read inf. That is the pipeline's own filter, not something added here.
 def replay_clip(path: str, cam_height_m: float = 1.35) -> List[dict]:
-    """Run every frame of a .npz clip through the live pipeline. One dict per frame."""
     clip = clip_tools.load_npz(path)
     frames = clip["depth"]                         # (N, h, w) raw uint16 depth
     n, h, w = frames.shape
 
-    # Same settings as the live loop; fy and cy come from the clip's saved camera calibration.
+    # Same settings as the live loop. The focal length (fy) and optical center (ppy) come from
+    # the clip's saved camera calibration, so the floor model matches the camera that recorded it.
     pipeline = ZoneDepthPipeline(width=w, height=h, fy=float(clip["fy"]), cy=float(clip["ppy"]),
                                  cam_height_m=cam_height_m, confirm_frames=3)
     rows = []
     for i in range(n):
         depth_m = frames[i].astype(np.float32) * float(clip["depth_scale"])   # raw units -> meters
         pitch = pitch_from_accel(clip["accel"][i])
-        _, _, confirmed = pipeline.process_frame(depth_m, pitch_deg=pitch)    # confirmed: inf = clear
+        _, _, confirmed = pipeline.process_frame(depth_m, pitch_deg=pitch)
         rows.append({
             "t_ms": float(clip["t_ms"][i]),
             "pitch_deg": pitch,
@@ -64,8 +72,9 @@ def replay_clip(path: str, cam_height_m: float = 1.35) -> List[dict]:
     return rows
 
 
+# Boil the per-frame results down to three numbers per zone: how often it vibrated, how close
+# the nearest obstacle got, and the strongest vibration. This is what main() prints.
 def summarize(rows: List[dict]) -> dict:
-    """Per zone: how often it vibrated, the nearest confirmed obstacle, and the strongest strength."""
     zones: Dict[str, dict] = {}
     for z in ZONES:
         active = [r for r in rows if r["pwm"][z] > 0]
@@ -78,6 +87,7 @@ def summarize(rows: List[dict]) -> dict:
     return {"frames": len(rows), "zones": zones}
 
 
+# Command line: replay one clip and print one summary line per zone.
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("clip", help=".npz clip made by clip_tools.py")
