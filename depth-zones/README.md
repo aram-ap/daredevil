@@ -1,71 +1,36 @@
-# Depth zones: floor and cane filtering, IMU pitch, haptic mapping (Project Daredevil)
+# depth-zones: from a depth frame to bracelet vibration (Project Daredevil)
 
-Building blocks for turning a RealSense depth frame into "how close is the nearest
-obstacle on my left / ahead / right", without alerting on the floor or on the user's
-own hands and cane, and for turning those three numbers into motor intensities for
-the two bracelets. Owner: Chad.
+Turns a RealSense depth frame into "how close is the nearest obstacle on my left / ahead /
+right" and then into vibration strengths for the two bracelets.
 
-These are **primitives**, not a finished pipeline. Nothing here has its own main loop or
-talks to the camera. They are meant to be compared with `object-detection/` and merged
-selectively, and they reuse that code's zone names, 33%/67% split and 0.5-3.0 m window so
-they can drop in behind it.
+## The live path (what runs on the Jetson)
 
-## Where it fits (Sprint 3 plan)
+`tools/start_haptics.sh` starts `run_daredevil_haptics.py`, which, for every frame:
 
-| File | What it does | Story / task |
-| --- | --- | --- |
-| `imu_pitch.py` | Camera pitch from the D435i accelerometer, smoothed | Story 7 (floor must not alert). No sprint card yet |
-| `zone_depth.py` | Floor mask from geometry, hands/cane filter from a short frame history, speckle removal, nearest distance per zone | Story 7; supports 6.1, 6.2, 8.3 |
-| `haptic_map.py` | Zone distances to two 4-motor intensity vectors (left zone -> left outer pair, right zone -> right outer pair, center -> inner pair on both) | 6.7; 4.3 for the intensity bands (pending spike S3) |
-| `test_*.py` | Unit tests on synthetic frames, no camera needed | |
+1. `obstacle_filter.py` removes the floor (using the camera tilt from the IMU), keeps walls,
+   and ignores the user's own hand and cane.
+2. `backup_zone_depth.py` splits the cleaned frame into left / center / right, takes the
+   nearest distance in each, and only reports an obstacle after 3 frames in a row.
+3. `run_daredevil.py: dist_to_pwm()` turns each distance into a strength, 0 to 100 %
+   (off beyond 2.0 m, full at 0.35 m or closer).
+4. `run_daredevil_haptics.py` sends those strengths to the bracelets over Wi-Fi
+   (`source/jetson/daredevil_link`).
 
-## Usage (a sketch, not run end to end)
-```python
-from zone_depth import ZoneDetector
-from imu_pitch import PitchEstimator
-from haptic_map import HapticMapper
+`run_daredevil.py` runs steps 1 to 3 on their own and prints the result (add `--mock` to
+run without a camera).
 
-detector = ZoneDetector(depth_scale, intr.fy, intr.ppy, cam_height_m=1.2)  # measure the real height
-pitch = PitchEstimator()
-mapper = HapticMapper()                       # HapticMapper(bands=DEFAULT_BANDS) for stepped levels
+## Other files
 
-# once per depth frame:
-p = pitch.update(ax, ay, az)                  # latest accelerometer sample
-zones = detector.process(depth_raw, p)        # {"Left": metres or None, "Center": ..., "Right": ...}
-for side, motors in mapper.map(zones).items():     # "left" / "right" -> [m0, m1, m2, m3]
-    if side in hub.bracelets:
-        hub.bracelets[side].set_motors(motors)     # daredevil_link (source/jetson)
-```
-`ZoneDetector.update()` returns `(depth_m, ignore_mask)` if you want to keep your own zone
-logic and only borrow the floor and body filtering: pass the mask to
-`process_depth_frame(depth_m, ignore)`, which has the same name and return value as the
-function in `object-detection/object_detection.py`.
+| File | What it is |
+| --- | --- |
+| `zone_depth.py` | Two small zone helpers written for the OA-2 tasks (`extract_filtered_zone_distances`, `DirectionalZoneConfirm`). Not used by the live path |
+| `test_dist_to_pwm.py`, `tests/` | Unit tests on synthetic frames; no camera needed |
 
-## Tests
+## Run without hardware
 ```bash
-pip install -r requirements.txt
-python -m pytest
+cd depth-zones
+python3 run_daredevil.py --mock            # five simulated scenarios
+python3 -m pytest -q
 ```
-63 tests. Ten of them (`test_link_contract.py`) check that the mapper's output goes through
-`daredevil_link`'s `Bracelet.set_motors()` unchanged; they skip themselves if `source/jetson/`
-is not next to this folder. Run on Python 3.9 / NumPy 2.0.2 and Python 3.10 / NumPy 2.2.6
-with OpenCV 5.0.
 
-## What is verified and what is not
-Verified: the logic, on synthetic frames (flat floor, boxes, noise, a static "hand", an
-approaching obstacle, zone edges, range window, ring-buffer wrap, the link contract).
-
-**Not verified on hardware** (grep for `UNVERIFIED` and `PLACEHOLDER` in the code):
-- IMU axes and sign, and whether the IMU streams on the Jetson at all.
-- The floor model against real depth data: flat floor, no roll, camera height measured on the
-  real harness.
-- All thresholds (floor tolerance, hands/cane window and range, speckle kernel).
-- Frame time on the Jetson (about 10 ms/frame at 640x480 on a development machine's CPU).
-- Motor order, minimum PWM and band values for the bracelets (spike S3, task 6.8).
-
-## Known limits (by design)
-- A static object nearer than 0.8 m is treated as "body" once the 10-frame window fills, and
-  nothing is filtered for the first 10 frames after start-up.
-- A 3x3 speckle filter can erase objects only 1-2 pixels wide. Test a thin pole.
-- Stairs and drop-offs are out of scope for 1.0. `dropoff_mask()` is only a prototype for S4.
-- Nothing is logged and no pulse patterns are generated here.
+To replay a recorded clip through the live path, see `depth-clips/replay_live_pipeline.py`.

@@ -122,7 +122,7 @@ def iter_npz(path: str) -> Iterator[Sample]:
 
 
 ZONE_NAMES = ("Left", "Center", "Right")
-ZONE_SPLITS = (0.33, 0.67)   # same split as depth-zones/zone_depth.py (and object-detection/)
+ZONE_SPLITS = (0.33, 0.67)   # left / center / right split, same as object-detection/
 
 
 def zone_readings(depth_raw: np.ndarray, depth_scale: float, *, win_min_m: float = 0.5,
@@ -131,11 +131,11 @@ def zone_readings(depth_raw: np.ndarray, depth_scale: float, *, win_min_m: float
     """Per-zone numbers for comparing zone-reduction rules on one frame. DISPLAY / analysis only.
 
     Valid pixel = a real reading (raw != 0) inside [win_min_m, win_max_m], optionally cleaned by the
-    3x3 morphological open that depth-zones/zone_depth.py uses. For each zone returns
+    3x3 morphological open (drops isolated specks). For each zone returns
         {"px": valid pixels, "p": percentile distance (m) or None, "nth": N-th nearest valid pixel (m) or None}
-    p is None when the zone has fewer than min_pixels valid pixels (same rule as zone_depth);
+    p is None when the zone has fewer than min_pixels valid pixels;
     nth is None when the zone has fewer than nth valid pixels. The floor and hands/cane filters are
-    NOT applied here, so this is the zone rule alone. Defaults mirror zone_depth; nth=300 is a
+    NOT applied here, so this is the zone rule alone. nth=300 is a
     PLACEHOLDER to be tuned on clips.
     """
     import cv2
