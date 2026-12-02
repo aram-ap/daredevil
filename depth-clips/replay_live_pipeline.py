@@ -1,0 +1,96 @@
+"""replay_live_pipeline.py -- run a recorded clip through the live pipeline, no camera needed.
+
+Task:           ER-2-T-1 (docs/tasks/sprint-4/ER-2-T-1.md)
+Needs hardware: no. Needs a .npz clip made by clip_tools.py (record_clip.py + `clip_tools.py export`).
+
+The live system does two things to every depth frame (see depth-zones/run_daredevil_haptics.py):
+    1. ZoneDepthPipeline.process_frame()  -> a confirmed distance for left / center / right
+    2. dist_to_pwm()                      -> a vibration strength, 0-100 %, for each zone
+This script does exactly those two steps on a saved clip and prints what the bracelets
+would have felt.
+
+Usage:
+    python3 replay_live_pipeline.py clips/x.npz [--cam-height-m 1.35]
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import numpy as np
+
+# The live code lives in depth-zones/; put that folder on the import path.
+ZONES_DIR = Path(__file__).resolve().parent.parent / "depth-zones"
+sys.path.insert(0, str(ZONES_DIR))
+
+import clip_tools                                  # noqa: E402  (same folder as this script)
+from backup_zone_depth import ZoneDepthPipeline    # noqa: E402  (zone distances: the live pipeline)
+from run_daredevil import dist_to_pwm              # noqa: E402  (distance -> strength, as on the bracelets)
+
+ZONES = ("left", "center", "right")
+
+
+def pitch_from_accel(accel) -> float:
+    """Camera tilt in degrees from one accelerometer sample (ax, ay, az).
+    Same formula as the live loop; a frame with no IMU sample (NaN) counts as level (0)."""
+    ax, ay, az = (float(v) for v in accel)
+    if not np.isfinite([ax, ay, az]).all():
+        return 0.0
+    return float(np.degrees(np.arctan2(-az, np.hypot(ax, ay))))
+
+
+def replay_clip(path: str, cam_height_m: float = 1.35) -> List[dict]:
+    """Run every frame of a .npz clip through the live pipeline. One dict per frame."""
+    clip = clip_tools.load_npz(path)
+    frames = clip["depth"]                         # (N, h, w) raw uint16 depth
+    n, h, w = frames.shape
+
+    # Same settings as the live loop; fy and cy come from the clip's saved camera calibration.
+    pipeline = ZoneDepthPipeline(width=w, height=h, fy=float(clip["fy"]), cy=float(clip["ppy"]),
+                                 cam_height_m=cam_height_m, confirm_frames=3)
+    rows = []
+    for i in range(n):
+        depth_m = frames[i].astype(np.float32) * float(clip["depth_scale"])   # raw units -> meters
+        pitch = pitch_from_accel(clip["accel"][i])
+        _, _, confirmed = pipeline.process_frame(depth_m, pitch_deg=pitch)    # confirmed: inf = clear
+        rows.append({
+            "t_ms": float(clip["t_ms"][i]),
+            "pitch_deg": pitch,
+            "zones": {z: float(confirmed[z]) for z in ZONES},
+            "pwm": {z: dist_to_pwm(confirmed[z]) for z in ZONES},
+        })
+    return rows
+
+
+def summarize(rows: List[dict]) -> dict:
+    """Per zone: how often it vibrated, the nearest confirmed obstacle, and the strongest strength."""
+    zones: Dict[str, dict] = {}
+    for z in ZONES:
+        active = [r for r in rows if r["pwm"][z] > 0]
+        nearest: Optional[float] = min((r["zones"][z] for r in active), default=None)
+        zones[z] = {
+            "active_pct": 100.0 * len(active) / len(rows) if rows else 0.0,
+            "nearest_m": nearest,
+            "max_pwm": max((r["pwm"][z] for r in rows), default=0),
+        }
+    return {"frames": len(rows), "zones": zones}
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("clip", help=".npz clip made by clip_tools.py")
+    p.add_argument("--cam-height-m", type=float, default=1.35, help="camera height above the floor (default 1.35)")
+    args = p.parse_args(argv)
+
+    summary = summarize(replay_clip(args.clip, args.cam_height_m))
+    print(f"{args.clip}: {summary['frames']} frames")
+    for z in ZONES:
+        s = summary["zones"][z]
+        nearest = f"{s['nearest_m']:.2f} m" if s["nearest_m"] is not None else "--"
+        print(f"  {z:6s} active {s['active_pct']:5.1f}% of frames   nearest {nearest:>7s}   max strength {s['max_pwm']:3d}%")
+
+
+if __name__ == "__main__":
+    main()
