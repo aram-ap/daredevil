@@ -103,6 +103,7 @@ def capture_realsense(args, latest, stop):
     """
     import pyrealsense2 as rs  # imported here so --demo works without it
 
+    # Camera setup: ask for depth only (no color, no IMU) and start streaming.
     pipe, cfg = rs.pipeline(), rs.config()
     cfg.enable_stream(rs.stream.depth, args.width, args.height, rs.format.z16, args.fps)
     try:
@@ -113,6 +114,7 @@ def capture_realsense(args, latest, stop):
             "Check: (1) camera is plugged into a USB 3 port, (2) no other script "
             "(e.g. collect_depth.py) is using it, (3) try unplugging/replugging.")
 
+    # Colorizer: turns 16-bit depth into the colored heatmap picture (display only).
     colorizer = rs.colorizer()
     colorizer.set_option(rs.option.color_scheme, args.scheme)
     # Fixed range => colors mean the same distance every frame (no auto-stretching).
@@ -120,6 +122,7 @@ def capture_realsense(args, latest, stop):
     colorizer.set_option(rs.option.min_distance, args.min_m)
     colorizer.set_option(rs.option.max_distance, args.max_m)
 
+    # Optional smoothing filters, applied only when --filter is given.
     filters = []
     if args.filter:  # optional cleanup; makes the picture prettier, not more "true"
         filters = [rs.spatial_filter(), rs.temporal_filter(), rs.hole_filling_filter()]
@@ -127,6 +130,9 @@ def capture_realsense(args, latest, stop):
     print(f"Camera started: {args.width}x{args.height}@{args.fps}, "
           f"scheme={SCHEMES.get(args.scheme, args.scheme)}, "
           f"range {args.min_m}-{args.max_m} m, filters={'on' if filters else 'off'}")
+    # Main loop, once per frame: wait for a frame -> note the center distance -> (filters) ->
+    # colorize -> draw the crosshair -> encode as JPEG -> hand it to the server via `latest`.
+    # `finally` makes sure the camera is released even if something fails.
     try:
         while not stop.is_set():
             try:
@@ -154,6 +160,9 @@ def capture_realsense(args, latest, stop):
 
 def capture_demo(args, latest, stop):
     """Fake depth (a moving blob in front of a sloped wall) to test the pipeline."""
+    # Same outputs as capture_realsense (a JPEG into `latest`), but the depth is computed with
+    # numpy: a back wall that slopes from 3.0 to 3.5 m, a blob that moves in a circle and comes
+    # to about 1 m, and a strip at the left edge with "no reading" so that case can be seen.
     print("DEMO mode: synthetic depth, no camera needed")
     h, w, t = args.height, args.width, 0.0
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -182,13 +191,16 @@ def make_handler(latest):
     browser swaps in each JPEG as it arrives), /snapshot.jpg  one frame.
     """
     class Handler(BaseHTTPRequestHandler):
+        # Called once for every browser request. The branches below are the three routes.
         def do_GET(self):
+            # Route 1: the web page.
             if self.path in ("/", "/index.html"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Content-Length", str(len(PAGE)))
                 self.end_headers()
                 self.wfile.write(PAGE)
+            # Route 2: a single JPEG (waits for the first frame if none exists yet).
             elif self.path.startswith("/snapshot.jpg"):
                 jpg, _ = latest.wait_next(-1)
                 if jpg is None:
@@ -199,6 +211,8 @@ def make_handler(latest):
                 self.send_header("Content-Length", str(len(jpg)))
                 self.end_headers()
                 self.wfile.write(jpg)
+            # Route 3: the live stream. One response that never ends; each time a new frame
+            # exists it is sent as the next part, and the browser replaces the picture.
             elif self.path.startswith("/stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
@@ -229,6 +243,8 @@ def main():
     Threads: main = HTTP server (one extra thread per browser tab),
     worker = camera loop. They only talk through `latest`.
     """
+    # Options. --min-m/--max-m set the distance range that maps to colors; the rest is camera
+    # and JPEG settings. --host stays on 127.0.0.1 so only the SSH tunnel can reach the stream.
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--port", type=int, default=8085)
     p.add_argument("--host", default="127.0.0.1",
@@ -245,6 +261,8 @@ def main():
     p.add_argument("--demo", action="store_true", help="synthetic depth, no camera")
     args = p.parse_args()
 
+    # `latest` carries frames from the camera thread to the web server; `stop` tells the camera
+    # thread to finish. --demo swaps in the fake-depth loop; both loops have the same signature.
     latest, stop = Latest(), threading.Event()
     target = capture_demo if args.demo else capture_realsense
     def run_capture():
@@ -264,6 +282,8 @@ def main():
     worker = threading.Thread(target=run_capture, daemon=True)
     worker.start()
 
+    # Web server on the main thread. Ctrl+C lands here; the finally block stops the camera
+    # thread (waits up to 3 s so the camera is released) and closes the server.
     server = ThreadingHTTPServer((args.host, args.port), make_handler(latest))
     server.daemon_threads = True
     print(f"Serving on http://{args.host}:{args.port}  (Ctrl+C to stop)")

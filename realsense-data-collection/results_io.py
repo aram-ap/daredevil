@@ -1,3 +1,11 @@
+"""results_io.py -- append one trial's results to a CSV file.
+
+Story/task:     camera accuracy check (see README)
+Needs hardware: no
+Verified:       1 pytest test in tests/ (run from realsense-data-collection)
+
+One function: append_row_to_csv. The first row written to a new file also writes the column names.
+"""
 import csv   # for reading/writing CSV files
 import os    # for file-system checks (does a file exist?)
 

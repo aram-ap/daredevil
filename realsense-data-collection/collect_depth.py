@@ -1,3 +1,14 @@
+"""collect_depth.py -- measure how accurate the RealSense depth is at a distance you measured with a tape.
+
+Story/task:     camera accuracy check (see README); not the obstacle-detection pipeline
+Needs hardware: yes (D435i). The math it uses is tested without a camera: see depth_math.py
+Verified:       the math and CSV code by pytest (9 tests). Not run on the Jetson yet (README checklist).
+
+Point the camera at a flat target, measure the distance with a tape, then run:
+    python3 collect_depth.py --distance 1.0 --frames 200 --out data/results.csv
+It captures frames, takes the median depth of a small patch at the image center in each one,
+prints the mean, spread and error against the tape distance, and appends one row to the CSV.
+"""
 import argparse   # for reading command-line arguments
 
 import numpy as np
@@ -31,6 +42,9 @@ def parse_args():
     return parser.parse_args()
 
 
+# Order of events: read options -> start the camera -> discard 30 warm-up frames -> record the
+# center-patch reading for each of the requested frames -> stop the camera (always) -> compute
+# the statistics (depth_math.py) -> print them and append one row to the CSV (results_io.py).
 def main():
     args = parse_args()   # read --distance / --frames / --out from the terminal
 
