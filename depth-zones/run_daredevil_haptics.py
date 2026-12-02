@@ -14,8 +14,9 @@ center zone drives the inner pair (2, 3), the layout from haptic_map.py, so
 "left" and "ahead" feel different on the same wrist. Motor order is still a
 PLACEHOLDER in the firmware (config.h MOTOR_PINS).
 
-Strength is run_daredevil.dist_to_pwm(): 0% at 2.0 m or farther, rising
-linearly to 100% at 0.35 m, scaled to the bracelet's 0..255.
+Strength is run_daredevil.dist_to_pwm(): 0% beyond 2.0 m, then a logistic
+(S-shaped) curve from a 20% floor at 2.0 m up to 100% at 0.35 m, steepest
+around 0.9 m, scaled to the bracelet's 0..255.
 
 Needs the Jetson hotspot up (bracelets connect to 10.42.0.1, UDP 5005):
     sudo nmcli con up daredevil-hotspot

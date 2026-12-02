@@ -36,22 +36,37 @@ except ImportError:
     database_logger = None
 
 
-def dist_to_pwm(dist_m: float, max_alert_m: float = 2.0, min_alert_m: float = 0.35) -> int:
+def dist_to_pwm(dist_m: float, max_alert_m: float = 2.0, min_alert_m: float = 0.35,
+                mid_m: float = 0.9, steepness: float = 6.0, floor_pct: int = 20) -> int:
     """
-    Uses haptic_map.py if available, otherwise maps distance [0.35m .. 2.0m]
-    linearly to PWM duty cycle [100% .. 0%].
+    Uses haptic_map.py if available, otherwise maps distance to PWM duty cycle
+    (0..100 %) along a logistic (S-shaped) curve:
+
+      * <= min_alert_m          -> 100 %
+      * >  max_alert_m / no hit -> 0 %
+      * in between: a decreasing sigmoid centred on mid_m, rescaled so it is exactly
+        100 % at min_alert_m and floor_pct at max_alert_m. Strength changes fastest
+        around mid_m and flattens out toward both ends; floor_pct keeps any detected
+        obstacle strong enough to feel.
+
+    mid_m, steepness (1/m) and floor_pct are PLACEHOLDERS to tune with a wearer.
     """
     if haptic_map is not None:
         for fn_name in ("distance_to_pwm", "map_distance_to_pwm", "compute_pwm", "get_haptic_intensity"):
             if hasattr(haptic_map, fn_name):
                 return int(getattr(haptic_map, fn_name)(dist_m))
 
-    if not np.isfinite(dist_m) or dist_m > max_alert_m:
+    if dist_m is None or not np.isfinite(dist_m) or dist_m > max_alert_m:
         return 0
     if dist_m <= min_alert_m:
         return 100
-    ratio = (max_alert_m - dist_m) / (max_alert_m - min_alert_m)
-    return int(np.clip(round(ratio * 100), 0, 100))
+
+    def sigmoid(d: float) -> float:
+        return 1.0 / (1.0 + np.exp(steepness * (d - mid_m)))
+
+    s_near, s_far = sigmoid(min_alert_m), sigmoid(max_alert_m)
+    norm = (sigmoid(dist_m) - s_far) / (s_near - s_far)   # 1 at min_alert_m, 0 at max_alert_m
+    return int(np.clip(round(floor_pct + norm * (100 - floor_pct)), 0, 100))
 
 
 def pwm_bar(pwm: int, width: int = 10) -> str:
