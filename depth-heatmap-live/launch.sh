@@ -6,6 +6,9 @@
 #   REMOTE_VENV=daredevil/realsense-data-collection/.venv ./connect.sh user@jetson
 cd "$(dirname "$0")"
 
+# Finds a Python that has pyrealsense2 (the camera library). Order: the REMOTE_VENV the user
+# gave, otherwise the first of a few usual virtual-environment folders that can import it,
+# otherwise plain python3. Prints the path; the caller captures it.
 find_python() {
   if [ -n "${REMOTE_VENV:-}" ]; then
     case "$REMOTE_VENV" in /*) v="$REMOTE_VENV" ;; *) v="$HOME/$REMOTE_VENV" ;; esac
@@ -20,6 +23,8 @@ find_python() {
   echo python3
 }
 
+# Run depth_stream.py. `exec` replaces this script with Python, so Ctrl+C reaches Python
+# directly and it can release the camera.
 PY="$(find_python)"
 echo "Using Python: $PY"
 exec "$PY" depth_stream.py "$@"

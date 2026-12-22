@@ -24,7 +24,9 @@ class ObstacleDepthFilter:
         """
         Parameters:
             width, height: Depth stream resolution (default 640x480)
-            fy,cy: D435i depth vertical focal length and principal point.
+            fy: Vertical focal length in pixels; scales row offsets into ray angles.
+            cy: Vertical principal point in pixels; the image row aligned with the
+                camera's optical axis.
             cam_height_m: Approximate height of camera above the floor in meters.
             floor_clearance_m: Height buffer above floor to ignore (0.10m = 10cm)
             ego_dist_m: Distance in front of torso where hands/cane handle are ignored.
@@ -38,8 +40,8 @@ class ObstacleDepthFilter:
         self.ego_dist_m = ego_dist_m
         self.ego_drop_m = ego_drop_m
 
-
-        # Precompute normalized vertical pixel coordinate column: (v - cy) / fy
+        # Convert each image row to its normalized vertical ray coordinate.
+        # cy is the optical-axis row; fy converts the pixel offset into a ray slope.
         v_coords = np.arange(height, dtype=np.float32).reshape(-1,1)
         self.v_norm = (v_coords - cy) / fy      # Shape : (H,1)
 
@@ -59,42 +61,67 @@ class ObstacleDepthFilter:
             raise ValueError(
                 f"Expected depth_m shape {(self.height, self.width)}, got {depth_m.shape}"
             )
-        
-        # Convert IMU Pitch to radians (positive pitch_deg = camera tilted downward)
-        theta = np.deg2rad(float(pitch_deg))
-        cos_t = np.cos(theta)
-        sin_t = np.sin(theta)
+
+        # IMU pitch is converted to radians for the rotation below.
+        # Positive values mean the camera is tilted downward toward the floor.
+        pitch_radians = np.deg2rad(float(pitch_deg))
+        cos_pitch = np.cos(pitch_radians)
+        sin_pitch = np.sin(pitch_radians)
 
         # 1. Camera-frame vertical offset Y_c (positive downward)
-        y_cam = self.v_norm * depth_m
+        # v_norm converts image-row position into a vertical camera-ray direction.
+        camera_vertical_offset_m = self.v_norm * depth_m
 
-        # 2. Gravity-aligned vertical drop (y_down) and true horizontal distance (z_horiz)
-        y_down = y_cam * cos_t + depth_m * sin_t
-        z_horiz = depth_m * cos_t - y_cam * sin_t
+        # 2. Gravity-aligned vertical drop and true horizontal distance
+        # Rotating by pitch maps camera coordinates into ground-aligned coordinates.
+        gravity_aligned_drop_m = (
+            camera_vertical_offset_m * cos_pitch + depth_m * sin_pitch
+        )
+        horizontal_distance_m = (
+            depth_m * cos_pitch - camera_vertical_offset_m * sin_pitch
+        )
 
-        # 3. Wall Preservation check: vertical walls have near-zero change in z_horiz
+        # 3. Wall preservation check: vertical walls have little horizontal change
         # across a 5-pixel vertical step, whereas floors change distance rapidly.
-        stride = 8
-        dz = np.zeros_like(z_horiz)
-        dy = np.zeros_like(y_down)
-        dz[stride:, :] = np.abs(z_horiz[stride:, :] - z_horiz[:-stride, :])
-        dy[stride:, :] = np.abs(y_down[stride:, :] - y_down[:-stride, :])
-        is_vertical_wall = (dy > 0.01) & (dz < 0.5 * dy) & (depth_m > 0)
+        # Vertical/horizontal change together classify walls before floor filtering.
+        comparison_stride_px = 8
+        horizontal_change_m = np.zeros_like(horizontal_distance_m)
+        vertical_change_m = np.zeros_like(gravity_aligned_drop_m)
+        horizontal_change_m[comparison_stride_px:, :] = np.abs(
+            horizontal_distance_m[comparison_stride_px:, :]
+            - horizontal_distance_m[:-comparison_stride_px, :]
+        )
+        vertical_change_m[comparison_stride_px:, :] = np.abs(
+            gravity_aligned_drop_m[comparison_stride_px:, :]
+            - gravity_aligned_drop_m[:-comparison_stride_px, :]
+        )
+        is_vertical_wall = (
+            (vertical_change_m > 0.01)
+            & (horizontal_change_m < 0.5 * vertical_change_m)
+            & (depth_m > 0)
+        )
 
         # 4. Identify floor pixels : near ground level AND not a vertical wall face
+        # floor_threshold is 10 cm below the camera height unless configured otherwise.
         floor_threshold = self.cam_height_m - self.floor_clearance_m
-        is_floor = (y_down > floor_threshold) & (~is_vertical_wall)
+        is_floor = (
+            (gravity_aligned_drop_m > floor_threshold) & (~is_vertical_wall)
+        )
 
         # 5. Identify 3D "ego-pocket" (user's own hands / cane handle close to torso)
+        # This removes close personal objects, while keeping more distant obstacles.
         is_ego_hand = (
-            (z_horiz > 0)
-            & (z_horiz < self.ego_dist_m)
-            & (y_down > self.ego_drop_m)
+            (horizontal_distance_m > 0)
+            & (horizontal_distance_m < self.ego_dist_m)
+            & (gravity_aligned_drop_m > self.ego_drop_m)
         )
 
         # Keep valid obstacle pixels; zero out floor and close hands
+        # The result stores horizontal meters, not the camera ray's raw depth.
         valid_obstacle = (depth_m > 0) & (~is_floor) & (~is_ego_hand)
-        clean_depth = np.where(valid_obstacle, z_horiz, 0.0).astype(np.float32)
+        clean_depth = np.where(
+            valid_obstacle, horizontal_distance_m, 0.0
+        ).astype(np.float32)
 
         # 6. Optional YOLO masking (for once custom YOLO model is trained)
         if yolo_mask is not None:
@@ -104,16 +131,21 @@ class ObstacleDepthFilter:
                 x1, y1, x2, y2 = [int(v) for v in box]
                 x1, y1 = max(0,x1), max(0,y1)
                 x2, y2 = min(self.width, x2), min(self.height, y2)
-                roi = clean_depth[y1:y2, x1:x2]
-                valid = roi[(roi > 0.1) & (roi < 1.5)]
-                if valid.size > 20:
-                    fg_depth = np.percentile(valid,15)
+                detection_region = clean_depth[y1:y2, x1:x2]
+                # Only process detections with enough near-range pixels to avoid noise.
+                nearby_depths = detection_region[
+                    (detection_region > 0.1) & (detection_region < 1.5)
+                ]
+                if nearby_depths.size > 20:
+                    foreground_depth_m = np.percentile(nearby_depths, 15)
                     # Zero out foreground cane/hand, preserve walls behind it
-                    roi[roi <= fg_depth + 0.18] = 0.0
+                    detection_region[
+                        detection_region <= foreground_depth_m + 0.18
+                    ] = 0.0
 
         return clean_depth
     
-# Quick test to rum from terminal
+# Quick synthetic test; run this file directly to verify filtering behavior.
 if __name__ == "__main__":
     flt = ObstacleDepthFilter(width=640, height=480, cam_height_m=1.35)
 

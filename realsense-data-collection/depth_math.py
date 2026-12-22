@@ -1,3 +1,12 @@
+"""depth_math.py -- the arithmetic behind collect_depth.py, kept free of camera code so it can be tested.
+
+Story/task:     camera accuracy check (see README)
+Needs hardware: no (pure numpy; takes depth arrays as input)
+Verified:       8 pytest tests in tests/ (run from realsense-data-collection)
+
+Three functions: convert raw depth units to meters, take the median distance and valid-pixel
+fraction of a small patch at the image center, and summarize a whole trial against the tape distance.
+"""
 import numpy as np
 
 

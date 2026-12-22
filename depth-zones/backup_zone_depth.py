@@ -23,7 +23,7 @@ MAX_VALID_DEPTH_M = 4.00
 
 
 def compute_zone_distance(
-    zone_roi: np.ndarray,
+    zone_depth_region: np.ndarray,
     min_fill_ratio: float = 0.08,
     min_depth_m: float = MIN_VALID_DEPTH_M,
     max_depth_m: float = MAX_VALID_DEPTH_M,
@@ -32,21 +32,28 @@ def compute_zone_distance(
     """
     Computes the obstacle distance (in meters) for a single zone slice.
 
+    `zone_depth_region` is the rectangular image slice for one spatial zone
+    (left, center, or right), containing horizontal distance values in meters.
     Requires at least `min_fill_ratio` (default 8%) of the zone's pixels to contain
     valid obstacle measurements so thin cane shafts or stereo noise spikes are ignored.
     Returns float('inf') if no valid obstacle is present.
     """
-    if zone_roi.size == 0:
+    if zone_depth_region.size == 0:
         return float("inf")
 
-    valid_pixels = zone_roi[(zone_roi >= min_depth_m) & (zone_roi <= max_depth_m)]
+    valid_pixels = zone_depth_region[
+        (zone_depth_region >= min_depth_m)
+        & (zone_depth_region <= max_depth_m)
+    ]
 
     # Area gate: ignore thin vertical/diagonal cane shafts (< 8% of zone area)
-    min_required_pixels = int(zone_roi.size * min_fill_ratio)
+    # This is only accepted as an obstacle when enough pixels support it.
+    min_required_pixels = int(zone_depth_region.size * min_fill_ratio)
     if valid_pixels.size < max(1, min_required_pixels):
         return float("inf")
 
     # 10th-percentile distance gives the closest obstacle surface without single-pixel noise
+    # (it is robust to a few extremely near outliers).
     return float(np.percentile(valid_pixels, percentile))
 
 
@@ -65,14 +72,19 @@ def compute_zone_depths(
 
     _, width = clean_depth_m.shape
     num_zones = len(zone_names)
-    col_edges = np.linspace(0, width, num_zones + 1, dtype=int)
+    # Integer column boundaries divide the frame into equal-width spatial regions.
+    zone_column_edges_px = np.linspace(
+        0, width, num_zones + 1, dtype=int
+    )
 
     zone_distances: dict[str, float] = {}
     for idx, name in enumerate(zone_names):
-        c_start, c_end = col_edges[idx], col_edges[idx + 1]
-        zone_roi = clean_depth_m[:, c_start:c_end]
+        # The column boundaries mark the left/right image columns for this zone.
+        column_start_px = zone_column_edges_px[idx]
+        column_end_px = zone_column_edges_px[idx + 1]
+        zone_region = clean_depth_m[:, column_start_px:column_end_px]
         zone_distances[name] = compute_zone_distance(
-            zone_roi,
+            zone_region,
             min_fill_ratio=min_fill_ratio,
             max_depth_m=max_depth_m,
         )
@@ -101,6 +113,7 @@ class MultiFrameZoneTracker:
         confirmed: dict[str, float] = {}
         for name in self.zone_names:
             dist = raw_zone_depths.get(name, float("inf"))
+            # Count consecutive triggering frames; reset immediately after an open frame.
             if dist <= self.trigger_dist_m:
                 self.hit_counts[name] = min(
                     self.confirm_frames, self.hit_counts[name] + 1
@@ -189,7 +202,7 @@ def run_self_test():
     # 1. Left zone (cols 0..213): Vertical wall at 1.20m
     test_depth[:, :200] = 1.20
 
-    # 2. Center & Right zones (cols 200..640): Flat floor at y_down = 1.35m
+    # 2. Center and right zones (columns 200-640): flat floor at 1.35m
     for v in range(260, 480):
         test_depth[v, 200:] = 1.35 / pipeline.depth_filter.v_norm[v, 0]
 
@@ -235,13 +248,15 @@ def run_live_realsense(cam_height_m: float = 1.35):
     depth_scale = depth_sensor.get_depth_scale()
 
     depth_stream = profile.get_stream(rs.stream.depth).as_video_stream_profile()
-    intr = depth_stream.get_intrinsics()
+    depth_intrinsics = depth_stream.get_intrinsics()
 
     pipeline = ZoneDepthPipeline(
-        width=intr.width,
-        height=intr.height,
-        fy=intr.fy,
-        cy=intr.ppy,
+        width=depth_intrinsics.width,
+        height=depth_intrinsics.height,
+        # fy is vertical focal length in pixels. RealSense ppy is the vertical
+        # principal point (optical-axis row), supplied to the filter as cy.
+        fy=depth_intrinsics.fy,
+        cy=depth_intrinsics.ppy,
         cam_height_m=cam_height_m,
     )
 

@@ -76,6 +76,8 @@ def pwm_bar(pwm: int, width: int = 10) -> str:
 
 
 def run_system(cam_height_m: float = 1.35, mock: bool = False):
+    # Build one pipeline instance so filtering and temporal confirmation persist
+    # across every frame (or every simulated frame in mock mode).
     pipeline = ZoneDepthPipeline(
         width=640,
         height=480,
@@ -87,6 +89,7 @@ def run_system(cam_height_m: float = 1.35, mock: bool = False):
 
     if mock:
         print("Running full-system integration in MOCK mode (Ctrl+C to quit)...\n")
+        # Each tuple adds a labeled synthetic scene and optional IMU pitch.
         scenarios = [
             ("Open Hallway (Floor Only)", 0.0, None),
             ("Tilted Down 20 deg at Floor", 20.0, None),
@@ -98,7 +101,7 @@ def run_system(cam_height_m: float = 1.35, mock: bool = False):
             for label, pitch, kind in scenarios:
                 print(f"\n--- Scenario: {label} (Pitch: {pitch:+.1f} deg) ---")
                 frame = np.zeros((480, 640), dtype=np.float32)
-                # Base floor in lower frame
+                # Generate a floor whose lower image rows correspond to floor depth.
                 for v in range(260, 480):
                     frame[v, :] = 1.35 / max(0.05, pipeline.depth_filter.v_norm[v, 0])
 
@@ -112,12 +115,18 @@ def run_system(cam_height_m: float = 1.35, mock: bool = False):
 
                 for f_idx in range(1, 4):
                     _, _, confirmed = pipeline.process_frame(frame, pitch_deg=pitch)
-                    pwms = {z: dist_to_pwm(d) for z, d in confirmed.items()}
+                    zone_pwm_percentages = {
+                        zone_name: dist_to_pwm(distance_m)
+                        for zone_name, distance_m in confirmed.items()
+                    }
                     print(
                         f"  Frame {f_idx} | "
-                        f"L: {confirmed['left']:4.2f}m {pwm_bar(pwms['left'])} | "
-                        f"C: {confirmed['center']:4.2f}m {pwm_bar(pwms['center'])} | "
-                        f"R: {confirmed['right']:4.2f}m {pwm_bar(pwms['right'])}"
+                        f"L: {confirmed['left']:4.2f}m "
+                        f"{pwm_bar(zone_pwm_percentages['left'])} | "
+                        f"C: {confirmed['center']:4.2f}m "
+                        f"{pwm_bar(zone_pwm_percentages['center'])} | "
+                        f"R: {confirmed['right']:4.2f}m "
+                        f"{pwm_bar(zone_pwm_percentages['right'])}"
                     )
                     time.sleep(0.15)
         except KeyboardInterrupt:
@@ -127,20 +136,32 @@ def run_system(cam_height_m: float = 1.35, mock: bool = False):
     # Live RealSense D435i Mode
     import pyrealsense2 as rs
 
-    rs_pipe = rs.pipeline()
-    cfg = rs.config()
-    cfg.enable_stream(rs.stream.depth, 640, 480, rs.format.z16, 15)
-    cfg.enable_stream(rs.stream.accel)
+    realsense_pipeline = rs.pipeline()
+    realsense_config = rs.config()
+    # Request aligned resolution/format for depth and accelerometer motion data.
+    realsense_config.enable_stream(
+        rs.stream.depth, 640, 480, rs.format.z16, 15
+    )
+    realsense_config.enable_stream(rs.stream.accel)
 
-    profile = rs_pipe.start(cfg)
-    depth_scale = profile.get_device().first_depth_sensor().get_depth_scale()
-    intr = profile.get_stream(rs.stream.depth).as_video_stream_profile().get_intrinsics()
+    profile = realsense_pipeline.start(realsense_config)
+    # Raw depth values are device-specific integers; scale them into meters.
+    depth_scale_m_per_unit = (
+        profile.get_device().first_depth_sensor().get_depth_scale()
+    )
+    depth_intrinsics = (
+        profile.get_stream(rs.stream.depth)
+        .as_video_stream_profile()
+        .get_intrinsics()
+    )
 
+    # fy is the vertical focal length (pixels), and ppy is the vertical principal
+    # point (optical-axis row). The filter uses both to compute each row's ray.
     pipeline.depth_filter = pipeline.depth_filter.__class__(
-        width=intr.width,
-        height=intr.height,
-        fy=intr.fy,
-        cy=intr.ppy,
+        width=depth_intrinsics.width,
+        height=depth_intrinsics.height,
+        fy=depth_intrinsics.fy,
+        cy=depth_intrinsics.ppy,
         cam_height_m=cam_height_m,
     )
 
@@ -149,32 +170,44 @@ def run_system(cam_height_m: float = 1.35, mock: bool = False):
 
     try:
         while True:
-            frames = rs_pipe.wait_for_frames()
+            frames = realsense_pipeline.wait_for_frames()
             depth_frame = frames.get_depth_frame()
             if not depth_frame:
                 continue
 
+            # Accelerometer pitch replaces the IMU module here and is reused for
+            # ground-plane rotation until the next motion frame supplies a new value.
             accel_frame = frames.first_or_default(rs.stream.accel)
             if accel_frame:
                 a = accel_frame.as_motion_frame().get_motion_data()
                 pitch_deg = float(np.rad2deg(np.arctan2(-a.z, np.hypot(a.x, a.y))))
 
-            depth_m = np.asanyarray(depth_frame.get_data(), dtype=np.float32) * depth_scale
+            depth_m = (
+                np.asanyarray(depth_frame.get_data(), dtype=np.float32)
+                * depth_scale_m_per_unit
+            )
             _, _, confirmed = pipeline.process_frame(depth_m, pitch_deg=pitch_deg)
-            pwms = {z: dist_to_pwm(d) for z, d in confirmed.items()}
+            # Convert each confirmed zone distance to a haptic duty cycle.
+            zone_pwm_percentages = {
+                zone_name: dist_to_pwm(distance_m)
+                for zone_name, distance_m in confirmed.items()
+            }
 
             print(
                 f"\rPitch:{pitch_deg:+5.1f}° | "
-                f"L:{confirmed['left']:4.2f}m {pwm_bar(pwms['left'])} | "
-                f"C:{confirmed['center']:4.2f}m {pwm_bar(pwms['center'])} | "
-                f"R:{confirmed['right']:4.2f}m {pwm_bar(pwms['right'])}",
+                f"L:{confirmed['left']:4.2f}m "
+                f"{pwm_bar(zone_pwm_percentages['left'])} | "
+                f"C:{confirmed['center']:4.2f}m "
+                f"{pwm_bar(zone_pwm_percentages['center'])} | "
+                f"R:{confirmed['right']:4.2f}m "
+                f"{pwm_bar(zone_pwm_percentages['right'])}",
                 end="",
                 flush=True,
             )
     except KeyboardInterrupt:
         print("\nShutting down Project Daredevil.")
     finally:
-        rs_pipe.stop()
+        realsense_pipeline.stop()
 
 
 if __name__ == "__main__":
